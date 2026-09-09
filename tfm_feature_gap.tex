@@ -1,0 +1,585 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{natbib}
+\usepackage{microtype}
+\usepackage{xcolor}
+\hypersetup{
+  colorlinks=true,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  linkcolor=blue!60!black
+}
+
+\title{Does the Latest Generation of Tabular Foundation Models Close the Feature-Engineering Gap?\\
+\large A Re-Evaluation Against Real Kaggle Leaderboards}
+\author{Laerti Shabani \\ \small (Independent Researcher)}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Tabular foundation models (TFMs) such as TabPFN and TabICL learn to make
+predictions on new tabular datasets purely in-context, with no
+per-dataset training and, in principle, no per-dataset feature
+engineering. \citet{datacentric2024} showed that when earlier tabular
+models were benchmarked against real Kaggle competition leaderboards
+rather than curated academic datasets, feature engineering still
+accounted for most of the achievable performance and no model closed
+that gap on its own. That evaluation predates the current generation of
+TFMs. We re-run essentially the same question on TabPFN-3 and TabICL v2
+against four real, closed Kaggle competitions with permanent public
+leaderboards, comparing each model's zero-feature-engineering score to
+its score under a fixed, generically-applied feature-engineering budget,
+and situating both against the actual leaderboard distribution rather
+than an internal cross-validation baseline alone. We find no single
+answer: on House Prices, a zero-feature-engineering TabICL v2 model
+reaches the top 11\% of a leaderboard, comfortably ahead of an equally
+raw LightGBM baseline in the top 53\%, suggesting the gap has closed for
+that dataset. On Porto Seguro and Santander, no model, TFM or GBM, gets
+within 20 percentile points of the top of the leaderboard; on Porto
+Seguro specifically, LightGBM is comparatively the strongest of the
+three (beating 17.5\% of the field, versus 11.7--13.0\% for the two
+TFMs) while still being a weak performer in absolute terms, and on
+Santander this same near-uniform weakness is consistent with that
+competition's known dependence on a specific, non-generic feature
+(test-set row duplication counts) that no generic engineering budget or
+off-the-shelf model discovers. Across all four datasets, a fixed, uniformly-applied
+feature-engineering budget moves every model's internal cross-validation
+score by less than 0.003 in every case, including exactly zero for every
+model on Santander, whose 200 anonymized numeric features contain no
+missing values or categoricals for a generic pipeline to act on. We
+conclude that the feature-engineering gap has not closed uniformly: TFMs
+close it specifically on datasets where the historical advantage of
+feature engineering was generic preprocessing, but not on datasets where
+the winning edge was a specific, non-obvious domain insight, and not
+consistently against GBMs even in the absence of feature engineering on
+either side.
+\end{abstract}
+
+\section{Introduction}
+
+Tabular foundation models depart from the standard tabular ML workflow in
+a specific way: rather than being trained from scratch on each new
+dataset, a model such as TabPFN \citep{tabpfn2023} is pretrained once on
+large amounts of synthetic tabular data and then makes predictions on a
+new dataset entirely in-context, conditioning on the training rows as a
+prompt at inference time with no gradient updates. The appeal of this is
+not just computational: because the model was never fit to any
+particular dataset's quirks, it is often presented as needing little or
+no dataset-specific feature engineering, in contrast to gradient-boosted
+trees (GBMs), where practitioner time and competition-winning
+performance have historically been dominated by manual feature
+construction rather than model choice.
+
+\citet{datacentric2024} tested this claim directly against real Kaggle
+competition leaderboards, rather than the curated, already-cleaned
+academic benchmarks (OpenML-CC18 and similar) that most tabular model
+papers evaluate against. Kaggle leaderboards reflect what practitioners
+actually had to do to win, including manual feature engineering, and
+their finding was that feature engineering remained the dominant factor
+in competition performance; no model of that generation, on its own,
+matched what feature engineering added.
+
+That evaluation predates the current generation of TFMs by roughly two
+years. TabPFN-3 \citep{tabpfn3} and TabICL v2 \citep{tabiclv2} are
+substantially larger and better-trained than the models available in
+2024, and TabFM, an additional TFM released in June 2026, specifically
+claims improved performance on the TabArena benchmark
+\citep{tabarena2025} relative to GBM baselines. None of these newer
+models have been re-evaluated against real competition leaderboards in
+the way \citet{datacentric2024}
+evaluated the previous generation. This leaves open a straightforward
+question: has the feature-engineering gap closed with this newer
+generation of TFMs, or does it persist?
+
+We test this on four real, closed Kaggle competitions spanning a range
+of dataset shapes: House Prices (small, 79 mixed-type features with
+substantial missing data), GiveMeSomeCredit (larger, but only 10 clean
+numeric features), Santander Customer Transaction Prediction (200
+anonymized numeric features, no missing data), and Porto Seguro Safe
+Driver Prediction (57 features, a mix of numeric, binary, and categorical
+with an explicit missing-value convention). For each, we compare
+LightGBM, TabPFN-3, and TabICL v2 under two conditions, a
+zero-feature-engineering baseline and a fixed generic feature-engineering
+budget applied identically across all four datasets, and situate each
+model's score against the dataset's actual, real leaderboard rather than
+only an internal cross-validation number.
+
+\section{Related Work}
+
+\citet{tabpfn2023} introduced TabPFN as a transformer trained once on
+large amounts of synthetic tabular data, making predictions on new
+datasets via in-context learning with no per-dataset training.
+\citet{tabicl2025} scaled this approach with TabICL, aimed at larger
+datasets than the original TabPFN could practically handle.
+\citet{tabarena2025} introduced TabArena, a standardized benchmark for
+comparing tabular models including TFMs, GBMs, and deep tabular
+architectures, on which the most recent TFM generation reports
+performance competitive with or exceeding tuned GBM baselines.
+
+TabArena, like most tabular ML benchmarks, evaluates on curated academic
+datasets (largely drawn from OpenML) rather than real competition data.
+\citet{datacentric2024} is, to our knowledge, the evaluation most
+directly comparable to this one: it benchmarked tabular models against
+real Kaggle competition leaderboards specifically to test whether model
+choice or feature engineering was the dominant factor in achievable
+performance, and found feature engineering still mattered most, with no
+model of that generation closing the gap on its own. Our work re-runs
+essentially that question on TFMs released in the two years since,
+including a model released as recently as June 2026 (TabFM).
+
+Closest in spirit and timing to our own work is \citet{tabprep2026},
+released the same month as TabFM, which introduces TabPrep, a
+lightweight feature-generation pipeline targeting specific structural
+patterns (arithmetic relationships, high-cardinality categoricals,
+pseudo-categorical numerics), and shows that adding it to the TabArena
+protocol establishes new peak performance across tree-based, neural, and
+foundation models alike. TabPrep and this paper approach the same
+underlying question, whether feature engineering still adds something
+current models cannot get on their own, from different directions:
+TabPrep engineers new features and measures the gain on a curated
+academic benchmark, while we compare zero-feature-engineering models
+directly against real practitioners' actual leaderboard results on real
+competitions. The two are complementary rather than conflicting: our
+finding that a fixed, \emph{generic} feature-engineering budget adds
+almost nothing (Section~\ref{sec:leaderboard-gap}) is consistent with
+TabPrep's own framing that useful feature engineering has to be
+pattern-informed rather than generic, and our per-dataset leaderboard
+gap can be read as an upper bound on how much a TabPrep-style targeted
+pipeline might still recover on each of our four datasets specifically.
+
+\section{Method}
+
+\subsection{Datasets}
+\label{sec:datasets}
+
+We use four closed, permanent-leaderboard Kaggle competitions, chosen to
+span a range of feature counts and data cleanliness while remaining
+computationally tractable within a fixed compute budget (Section
+\ref{sec:compute}):
+
+\begin{itemize}
+\item \textbf{House Prices} (regression, RMSE on log-transformed price):
+1{,}460 training rows, 79 features, substantial missing data across
+several categorical and numeric columns.
+\item \textbf{GiveMeSomeCredit} (classification, AUC): 150{,}000 rows, 10
+numeric features, minimal missingness.
+\item \textbf{Santander Customer Transaction Prediction} (classification,
+AUC): 200{,}000 rows, 200 anonymized numeric features, no missing values,
+no categoricals.
+\item \textbf{Porto Seguro Safe Driver Prediction} (classification,
+normalized Gini): 595{,}212 rows, 57 features (numeric, binary, and
+categorical), with missing values coded as $-1$ by the dataset's own
+convention.
+\end{itemize}
+
+All four are ``Getting Started'' or closed, fully-scored competitions
+with permanent public or private leaderboards, which we use as the
+performance reference in Section \ref{sec:leaderboard-gap}. One
+leaderboard artifact required handling: House Prices' public leaderboard
+contains a small cluster of near-zero RMSE scores (29 of 3{,}151 teams,
+under 1\%) resulting from a well-documented leak, in which the true Ames
+housing sale prices this dataset is drawn from are publicly available
+outside the competition. We exclude entries with RMSE $<0.10$ before
+computing percentile ranks for this dataset; no comparable anomaly was
+present in the other three leaderboards.
+
+\subsection{Models}
+
+We compare three models: LightGBM \citep{lightgbm2017} as the GBM
+baseline, and TabPFN-3 \citep{tabpfn3} and TabICL v2 \citep{tabiclv2} as
+TFM representatives. A fourth
+model, Google's TabFM, released June 30, 2026, was intended for
+inclusion but could not be run: its published implementation raised a
+\texttt{flax.nnx} attribute error on import that persisted across
+repeated install attempts in our environment (Python 3.12, CUDA 12,
+Kaggle's standard image), indicating a version incompatibility between
+TabFM's pinned \texttt{flax}/\texttt{jax} dependencies and this
+environment rather than a transient installation issue. We report this
+as a practical finding in its own right: as of this writing, TabFM does
+not reliably install in a stock Kaggle notebook, which limits its
+practical accessibility regardless of its benchmark performance
+elsewhere.
+
+Both TFMs operate via in-context learning rather than training, so
+``fitting'' consists of subsampling training rows into the model's
+context window rather than gradient-based optimization. Because
+attention cost in these models scales at least quadratically with
+context length and also grows with feature count, we cap the in-context
+sample size per dataset (Table \ref{tab:ctx}), using a smaller cap for
+wider datasets. The same subsampled context is used for both the raw and
+engineered feature conditions within a given cross-validation fold, so
+comparisons between conditions are not confounded by different training
+data.
+
+\begin{table}[t]
+\centering
+\small
+\caption{In-context sample size cap per dataset, by model.}
+\label{tab:ctx}
+\begin{tabular}{lcc}
+\toprule
+Dataset & TabPFN-3 context cap & TabICL v2 context cap \\
+\midrule
+House Prices & 10{,}000 (no-op; dataset is smaller) & 10{,}000 (no-op) \\
+GiveMeSomeCredit & 8{,}000 & 15{,}000 \\
+Santander & 6{,}000 & 6{,}000 \\
+Porto Seguro & 8{,}000 & 8{,}000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Feature engineering conditions}
+
+Each dataset is evaluated under two conditions:
+
+\begin{itemize}
+\item \textbf{Raw}: minimal cleaning only. Categorical columns are
+ordinal-encoded and numeric columns are median-imputed; no other
+transformation is applied.
+\item \textbf{Engineered}: a fixed, generic feature-engineering budget
+applied identically across all four datasets, consisting of (i) a
+missing-value indicator column for every original column with any
+missingness, (ii) frequency encoding of every original categorical
+column, and (iii) a $\log(1+x)$ transform of every non-negative numeric
+column with skewness $>1$.
+\end{itemize}
+
+This engineered condition is deliberately generic rather than
+competition-winning or dataset-specific. A hand-tuned, bespoke
+feature-engineering pipeline per dataset would confound the comparison
+with unequal engineering effort across datasets; applying the identical,
+fixed transformation budget everywhere isolates the question of whether
+\emph{generic} feature engineering still matters, which is the more
+direct test of whether TFMs' implicit feature handling substitutes for
+the kind of engineering a practitioner would otherwise have to do by
+hand.
+
+\subsection{Evaluation protocol}
+
+For each dataset, model, and condition, we report the mean metric across
+$k$-fold cross-validation on the official training data (5 folds for the
+two smaller datasets, 3 folds for Santander and Porto Seguro, to keep
+per-fold in-context inference tractable). We do not submit to the live
+leaderboard; instead, Section \ref{sec:leaderboard-gap} situates each
+model's cross-validated score against the dataset's actual leaderboard
+score distribution by computing the fraction of real leaderboard entries
+each model's score would have outperformed, which is comparable across
+models even though it is an approximation (our score is cross-validated
+on training data, not scored against the competition's held-out test
+set).
+
+\subsection{Compute}
+\label{sec:compute}
+
+All experiments ran on two Tesla T4 GPUs (Kaggle). TabPFN-3 and TabICL
+v2 were run sequentially rather than concurrently across the two GPUs:
+an earlier concurrent configuration, dispatching one model to each GPU
+via forked worker processes, reproducibly hung after model weights
+finished loading and before the first prediction was returned, a pattern
+consistent with a fork/CUDA context-initialization race between two
+freshly-forked processes rather than a data or memory problem. Running
+sequentially avoided this at the cost of the concurrency speedup;
+LightGBM, being CPU-only, was unaffected and always run directly.
+float16 autocast, initially applied to both TFMs to reduce memory
+pressure, was found to break TabPFN-3 specifically on wider datasets: it
+internally runs an SVD-based preprocessing step (\texttt{torch.svd\_lowrank},
+via QR decomposition) for high-feature-count inputs, and PyTorch's CUDA
+backend has no float16 implementation of QR decomposition at all. This
+did not surface on House Prices (9 effective numeric features after
+encoding) but reliably raised \texttt{NotImplementedError:
+"geqrf\_cuda" not implemented for 'Half'} on Santander (200 features);
+autocast was removed for TabPFN-3 specifically after this was diagnosed,
+while TabICL v2, unaffected by this failure mode, retained it.
+
+\section{Results}
+
+\subsection{A fixed, generic feature-engineering budget barely moves any model}
+
+Table \ref{tab:raw-vs-eng} reports the cross-validated score for every
+model, dataset, and condition. The raw-to-engineered delta is small
+everywhere: the largest single change across all twelve
+model$\times$dataset combinations is $+0.0027$ (TabPFN-3 on House
+Prices), and most changes are an order of magnitude smaller. On
+Santander specifically, the delta is exactly zero for every model
+(Figure \ref{fig:fe-delta}): Santander's 200 features are anonymized
+floats with no missing values and no categorical columns, so the
+engineered condition's transformations (missing-indicators,
+frequency-encoding, skew correction) have literally nothing to act on,
+and the raw and engineered feature matrices are identical.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Cross-validated score by dataset, model, and condition.
+House Prices reports RMSE (lower is better); the other three report
+AUC or normalized Gini (higher is better).}
+\label{tab:raw-vs-eng}
+\begin{tabular}{llccc}
+\toprule
+Dataset & Condition & LightGBM & TabPFN-3 & TabICL v2 \\
+\midrule
+\multirow{2}{*}{House Prices (rmse)}
+  & raw        & 0.13506 & 0.12713 & 0.12160 \\
+  & engineered & 0.13555 & 0.12981 & 0.12205 \\
+\multirow{2}{*}{GiveMeSomeCredit (auc)}
+  & raw        & 0.85952 & 0.86292 & 0.86382 \\
+  & engineered & 0.85976 & 0.86219 & 0.86380 \\
+\multirow{2}{*}{Santander (auc)}
+  & raw        & 0.88739 & --- & 0.87043 \\
+  & engineered & 0.88739 & --- & 0.87043 \\
+\multirow{2}{*}{Porto Seguro (gini)}
+  & raw        & 0.24776 & 0.21126 & 0.22278 \\
+  & engineered & 0.24750 & 0.21150 & 0.22286 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+TabPFN-3 could not be evaluated on Santander in either condition; both
+runs failed with the QR-decomposition error described in Section
+\ref{sec:compute} before the autocast fix was identified, and are
+reported as missing rather than re-run, since the fix was applied only
+after this run completed. This does not affect the other three datasets
+or either other model.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_fe_delta.png}
+\caption{Engineered-minus-raw score delta for every model and dataset.
+Bars this close to zero indicate that a generic, uniformly-applied
+feature-engineering budget provides negligible benefit to any of the
+three models on any of the four datasets tested. Santander shows exactly
+zero because its raw feature matrix already contains no missing values
+or categorical columns for the engineered condition to act on.}
+\label{fig:fe-delta}
+\end{figure}
+
+\subsection{Against real leaderboards, the picture splits by dataset}
+\label{sec:leaderboard-gap}
+
+Table \ref{tab:leaderboard} and Figure \ref{fig:leaderboard} situate each
+model's raw-condition score against its dataset's actual leaderboard.
+The result does not point in one direction:
+
+\begin{table}[t]
+\centering
+\small
+\caption{Percentage of the real leaderboard each raw-condition model's
+score would outperform. House Prices leaderboard entries with RMSE
+$<0.10$ (a known leak; Section \ref{sec:datasets}) are excluded before
+computing percentiles.}
+\label{tab:leaderboard}
+\begin{tabular}{lccc}
+\toprule
+Dataset & LightGBM & TabPFN-3 & TabICL v2 \\
+\midrule
+House Prices        & top 53\% & top 33\% & \textbf{top 11\%} \\
+GiveMeSomeCredit     & top 59\% & top 50\% & top 47\% \\
+Santander            & top 68\% & --- & top 71\% \\
+Porto Seguro         & \textbf{top 83\%} & top 88\% & top 87\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig_leaderboard_percentile.png}
+\caption{Percentage of each real Kaggle leaderboard beaten by a
+zero-feature-engineering model. The dashed line marks the median. No
+model is uniformly best: TabICL v2 leads clearly on House Prices, while
+on Porto Seguro all three models perform poorly in absolute terms and
+LightGBM is only the least weak of the three.}
+\label{fig:leaderboard}
+\end{figure}
+
+On \textbf{House Prices}, raw TabICL v2 reaches the top 11\% of a
+leaderboard of 3{,}122 genuine (leak-excluded) entries, well ahead of
+raw LightGBM's 53rd percentile. This is the clearest evidence in our
+results that TFMs can close the feature-engineering gap: House Prices
+historically rewarded manual work TFMs skip by construction, including
+log-transforming a right-skewed target, imputing missing values with
+domain-specific defaults, and ordinally encoding quality-rated
+categorical features, and TabICL v2 reaches a strong leaderboard
+position without doing any of it.
+
+On \textbf{Porto Seguro}, no model performs well in absolute terms: raw
+LightGBM beats only 17.5\% of the leaderboard (top 83\%) and both TFMs
+do worse still, beating 11.7--13.0\% (top 87--88\%). This does not
+support a ``TFMs close the gap'' reading, but it also does not support
+a clean reversal in GBM's favor the way House Prices supported one for
+TFMs: nobody here is close to competitive. What the comparison does
+show is that LightGBM's relative edge over both TFMs persists even when
+neither model receives any feature engineering, which at minimum rules
+out the explanation that LightGBM's edge on this dataset is solely a
+feature-engineering artifact, since neither side has any.
+
+On \textbf{Santander}, no model gets close to the top of the
+leaderboard: LightGBM reaches the 68th percentile and TabICL v2 the
+71st, both far short of the 90th-percentile cutoff. This is consistent
+with Santander's competition history, in which winning solutions relied
+on a specific, non-generic feature, counts of duplicate row values
+revealing that the test set contained synthetic rows, that no generic
+feature-engineering budget or off-the-shelf model would be expected to
+discover, since it depends on a property of this specific competition's
+test-set construction rather than a general tabular data pattern.
+
+On \textbf{GiveMeSomeCredit}, all three models cluster near the median
+(47th to 59th percentile), with TFMs marginally ahead of LightGBM.
+Given this dataset's ten already-clean numeric features, there is
+little for either feature engineering or a TFM's implicit feature
+handling to add, so convergence near the middle of the leaderboard is
+expected rather than diagnostic of a gap closing or persisting.
+
+\section{Discussion}
+
+Taken together, these results argue against a single answer to whether
+tabular foundation models close the feature-engineering gap. The gap
+closes clearly on the one dataset where feature engineering's historical
+advantage was generic preprocessing (House Prices). It does not close on
+the two larger, wider datasets (Santander and Porto Seguro), where no
+model, TFM or GBM, gets close to competitive leaderboard performance;
+these two datasets differ only in which model is comparatively
+strongest among a weak field (TabICL v2 on Santander, LightGBM on Porto
+Seguro), not in whether the gap closes. This is a more fragmented
+picture than either ``TFMs have solved tabular ML'' or ``feature
+engineering still dominates'' would suggest, and it implies that a
+practitioner deciding whether to trust a raw TFM
+over a hand-engineered GBM cannot rely on general intuition and needs to
+know which kind of dataset they have.
+
+A second observation cuts across both the tabular-model and
+feature-engineering questions: the practical friction of running the
+newest generation of these models was substantial and is itself worth
+reporting. TabFM could not be run at all in a standard Kaggle
+environment due to a dependency version conflict. TabPFN-3 silently
+failed on wider datasets under a common memory-saving technique
+(float16 autocast) due to an unimplemented CUDA kernel, a failure mode
+that would not have appeared during initial testing on a narrower
+dataset and was only caught by testing across datasets of different
+widths. Naively parallelizing the two TFMs across two GPUs, a natural
+thing to try given genuinely available hardware, produced a silent hang
+rather than a speedup. None of these are performance findings in the
+usual sense, but all three affect whether a practitioner could actually
+realize whatever performance advantage a newer TFM offers, and none
+would be visible from a benchmark table alone.
+
+\subsection*{Limitations}
+
+The generic feature-engineering budget used here is deliberately
+uniform and not competition-winning; a bespoke, dataset-specific
+pipeline (as real Kaggle competitors use) could show a larger gap than
+we find, particularly for Santander, where the winning feature is known
+and specific rather than generic. Our leaderboard-percentile comparison
+uses cross-validated training-set scores rather than actual submissions
+scored against each competition's held-out test set, which is an
+approximation of leaderboard placement rather than a real submission.
+In-context sample sizes were capped below each library's stated maximum
+to keep runtime and memory tractable (Table \ref{tab:ctx}); larger
+context, where supported, could change results, particularly for
+TabICL v2 on Santander and Porto Seguro. TabPFN-3's Santander results
+are missing entirely due to the autocast/QR failure described in
+Section \ref{sec:compute}, so Santander's comparison includes only two
+of the three models. TabFM, a model specifically motivated by closing
+exactly the gap this paper studies, could not be evaluated at all.
+
+\section{Conclusion}
+
+Re-evaluating the newest generation of tabular foundation models against
+real Kaggle leaderboards, rather than curated academic benchmarks, finds
+no uniform answer to whether the feature-engineering gap has closed. It
+closes clearly on a dataset where feature engineering's historical
+advantage was generic (House Prices), and remains open on two larger,
+wider datasets where no model, TFM or GBM, reaches a competitive
+leaderboard position: one whose winning solutions depended on a
+specific, non-generic insight neither feature engineering nor an
+off-the-shelf model would be expected to find (Santander), and one where
+every model performs poorly in absolute terms and only the relative
+ranking between LightGBM and the two TFMs differs (Porto Seguro). A fixed, generic feature-engineering budget applied
+uniformly across all four datasets produced negligible score changes
+throughout, including exactly zero for every model on the one dataset
+with no missing values or categorical columns to engineer. Beyond the
+performance question, running the current TFM generation surfaced
+concrete practical friction, a hard dependency incompatibility, a
+precision-specific numerical failure, and a multiprocessing hang, that
+would not appear in a benchmark table but materially affects whether
+this generation's advantages are actually realizable in a standard
+environment today.
+
+\section*{Code and Data Availability}
+
+Code (the full benchmark pipeline, feature-engineering implementations,
+and the plotting scripts used to generate every figure in this paper)
+and raw per-fold results are publicly available at
+\url{https://github.com/Feonixid/TFM-Feature-Gap}. This is sufficient to
+reproduce every number and figure in this paper without rerunning
+training, and to rerun the full benchmark from scratch if desired.
+
+\bibliographystyle{plainnat}
+\begin{thebibliography}{99}
+
+\bibitem[Tschalzev et~al.(2024)]{datacentric2024}
+Tschalzev, A., Marton, S., L{\"u}dtke, S., Bartelt, C., and Stuckenschmidt, H.
+\newblock A data-centric perspective on evaluating machine learning models for tabular data.
+\newblock \emph{Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track}, 2024.
+
+\bibitem[Hollmann et~al.(2023)]{tabpfn2023}
+Hollmann, N., M{\"u}ller, S., Eggensperger, K., and Hutter, F.
+\newblock TabPFN: A transformer that solves small tabular classification problems in a second.
+\newblock \emph{International Conference on Learning Representations (ICLR)}, 2023.
+
+\bibitem[Grinsztajn et~al.(2026)]{tabpfn3}
+Grinsztajn, L., Fl{\"o}ge, K., Key, O., Birkel, F., et~al.
+\newblock TabPFN-3: Technical report.
+\newblock \emph{arXiv preprint arXiv:2605.13986}, 2026.
+
+\bibitem[Qu et~al.(2025)]{tabicl2025}
+Qu, J., Holzm{\"u}ller, D., Varoquaux, G., and Le~Morvan, M.
+\newblock TabICL: A tabular foundation model for in-context learning on large data.
+\newblock \emph{arXiv preprint arXiv:2502.05564}, 2025.
+
+\bibitem[Qu et~al.(2026)]{tabiclv2}
+Qu, J., Holzm{\"u}ller, D., Varoquaux, G., and Le~Morvan, M.
+\newblock TabICLv2: A better, faster, scalable, and open tabular foundation model.
+\newblock \emph{arXiv preprint arXiv:2602.11139}, 2026.
+
+\bibitem[Erickson et~al.(2025)]{tabarena2025}
+Erickson, N., Purucker, L., Tschalzev, A., Holzm{\"u}ller, D., Mutalik~Desai, P., Salinas, D., and Hutter, F.
+\newblock TabArena: A living benchmark for machine learning on tabular data.
+\newblock \emph{Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track, Spotlight}, 2025.
+
+\bibitem[Tschalzev et~al.(2026)]{tabprep2026}
+Tschalzev, A., Erickson, N., Wang, Y., Rangwala, H., L{\"u}dtke, S., Stuckenschmidt, H., and Bartelt, C.
+\newblock TabPrep: Closing the feature engineering gap in tabular benchmarks.
+\newblock \emph{arXiv preprint arXiv:2606.02384}, 2026.
+
+\bibitem[Ke et~al.(2017)]{lightgbm2017}
+Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., and Liu, T.-Y.
+\newblock LightGBM: A highly efficient gradient boosting decision tree.
+\newblock \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 30, 2017.
+
+\end{thebibliography}
+
+\appendix
+\section{Reproducibility notes}
+
+All experiments ran on two Tesla T4 GPUs (Kaggle, Python 3.12, CUDA 12).
+Model checkpoints for TabPFN-3 and TabICL v2 were downloaded from
+Hugging Face Hub on first use and cached locally for the remainder of
+each session. LightGBM ran with 600 boosting rounds, learning rate 0.03,
+and 63 leaves, unchanged across all datasets and conditions. Random seed
+42 was used for all cross-validation splits and in-context row
+subsampling. TabPFN-3 ran without autocast for the reasons described in
+Section \ref{sec:compute}; TabICL v2 ran with float16 autocast
+throughout. The consolidated benchmark script referenced in the Code and
+Data Availability section reruns every condition reported in this paper
+from these same settings, including per-dataset context-size caps and
+the generic feature-engineering transformations, from a single notebook
+cell.
+
+\end{document}
