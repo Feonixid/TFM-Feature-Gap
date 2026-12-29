@@ -1,12 +1,7 @@
-"""
-Regenerates the two figures used in tfm_feature_gap.tex from
-tfm_vs_gbm_results.csv and the leaderboard CSVs in this repo.
-
-Usage:
-    python make_figures.py
-
-Requires: matplotlib, numpy, pandas
-"""
+# Regenerates fig_fe_delta.png and fig_leaderboard_percentile.png from
+# tfm_vs_gbm_results.csv and the leaderboard CSVs in this repo.
+#
+# python make_figures.py
 
 import matplotlib
 matplotlib.use("Agg")
@@ -33,39 +28,29 @@ DATASET_DIRS = {
     "porto_seguro": "porto-seguro-safe-driver-prediction-privateleaderboard-2026-09-08T01_27_36",
 }
 
-# House Prices' leaderboard contains ~29 near-zero-RMSE entries from a known
-# leak (the true Ames housing values are public outside the competition).
-# These are excluded before computing percentiles for this dataset only.
+# ~29 leaderboard entries at RMSE~0 are the known Ames-dataset leak, excluded
 HOUSE_PRICES_LEAK_CUTOFF = 0.10
 
 
 def find_leaderboard_csv(dirname):
-    """Each leaderboard folder in this repo contains exactly one CSV,
-    named by Kaggle's export tool. Find it without hardcoding the exact
-    filename, in case you re-export and the name changes slightly."""
     matches = glob.glob(os.path.join(dirname, "*.csv"))
     if not matches:
-        raise FileNotFoundError(f"No CSV found in {dirname}")
+        raise FileNotFoundError(f"No CSV in {dirname}")
     return matches[0]
 
 
 def leaderboard_percentile(dataset, model_score, direction):
-    """Returns the percentage of the real leaderboard this score would
-    outperform. direction is 'low' (lower score is better, e.g. RMSE) or
-    'high' (higher score is better, e.g. AUC/Gini)."""
-    path = find_leaderboard_csv(DATASET_DIRS[dataset])
-    df = pd.read_csv(path)
+    df = pd.read_csv(find_leaderboard_csv(DATASET_DIRS[dataset]))
     if dataset == "house_prices":
         df = df[df["Score"] >= HOUSE_PRICES_LEAK_CUTOFF]
     if direction == "low":
         return (df["Score"] >= model_score).mean() * 100
-    else:
-        return (df["Score"] <= model_score).mean() * 100
+    return (df["Score"] <= model_score).mean() * 100
 
 
 def make_leaderboard_percentile_figure(results):
     datasets = ["house_prices", "give_me_credit", "santander_transaction", "porto_seguro"]
-    dataset_labels = ["House Prices", "GiveMeSomeCredit", "Santander", "Porto Seguro"]
+    labels = ["House Prices", "GiveMeSomeCredit", "Santander", "Porto Seguro"]
     direction = {"house_prices": "low", "give_me_credit": "high",
                  "santander_transaction": "high", "porto_seguro": "high"}
     models = ["lgbm", "tabpfn", "tabicl"]
@@ -77,28 +62,25 @@ def make_leaderboard_percentile_figure(results):
         pct[ds] = []
         for m in models:
             row = results[(results.dataset == ds) & (results.model == m) & (results.variant == "raw")]
-            if row.empty:
-                pct[ds].append(None)
-            else:
-                score = row["score_mean"].iloc[0]
-                pct[ds].append(leaderboard_percentile(ds, score, direction[ds]))
+            pct[ds].append(leaderboard_percentile(ds, row["score_mean"].iloc[0], direction[ds])
+                            if not row.empty else None)
 
     fig, ax = plt.subplots(figsize=(8, 4.5))
     width = 0.25
     x = np.arange(len(datasets))
-    for i, (model, label) in enumerate(zip(models, model_labels)):
+    for i, label in enumerate(model_labels):
         positions = x + (i - 1) * width
         for j, ds in enumerate(datasets):
             v = pct[ds][i]
             if v is None:
-                ax.text(positions[j], 2, "N/A", ha="center", va="bottom",
-                        fontsize=8, color="#888888", rotation=90)
+                ax.text(positions[j], 2, "N/A", ha="center", va="bottom", fontsize=8,
+                         color="#888888", rotation=90)
             else:
-                ax.bar(positions[j], v, width, color=colors[i],
-                       label=label if j == 0 else None, edgecolor="white", linewidth=0.5)
+                ax.bar(positions[j], v, width, color=colors[i], label=label if j == 0 else None,
+                       edgecolor="white", linewidth=0.5)
 
     ax.set_xticks(x)
-    ax.set_xticklabels(dataset_labels)
+    ax.set_xticklabels(labels)
     ax.set_ylabel("% of leaderboard beaten (raw condition)")
     ax.set_ylim(0, 100)
     ax.axhline(50, color="#999999", linestyle="--", linewidth=0.8, zorder=0)
@@ -118,7 +100,7 @@ def make_fe_delta_figure(results):
     model_labels = ["LightGBM", "TabPFN-3", "TabICL v2"]
     colors = ["#4C72B0", "#DD8452", "#55A868"]
 
-    fig, axes = plt.subplots(1, 4, figsize=(11, 3.2), sharey=False)
+    fig, axes = plt.subplots(1, 4, figsize=(11, 3.2))
     for idx, (ax, ds) in enumerate(zip(axes, datasets)):
         for i, m in enumerate(models):
             raw = results[(results.dataset == ds) & (results.model == m) & (results.variant == "raw")]
