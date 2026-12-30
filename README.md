@@ -64,4 +64,4 @@ Hugging Face Hub on first use inside the notebook).
 
 ## License
 
-See `LICENSE`.
+MIT license.
